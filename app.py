@@ -250,8 +250,8 @@ def style_fig(fig: go.Figure, tk: dict[str, str], height: int | None = None) -> 
         plot_bgcolor=tk["surface"],
         font=dict(color=tk["text"], size=12),
         title=dict(font=dict(size=15), x=0.01, xanchor="left"),
-        margin=dict(l=16, r=16, t=50, b=16),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title_text=""),
+        margin=dict(l=16, r=16, t=90, b=16),
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, title_text=""),
         hoverlabel=dict(font_size=12),
     )
     if height:
@@ -372,6 +372,19 @@ def main() -> None:
             st.markdown("- n8n Editor: `http://localhost:5678`")
 
     # ---------- Muat data ----------
+    required_files = [
+        "transactions_clean.csv", "returns_log.csv", "mined_rules_catalog.csv",
+        "cleaning_audit_summary.json", "sota_benchmark_summary.json",
+        "temporal_eval_report.json", "arm_fixture.json", "store_profiles.json",
+    ]
+    missing = [f for f in required_files if not (CLEAN_DIR / f).exists()]
+    if missing:
+        st.error(
+            f"{len(missing)} file belum ada di `{CLEAN_DIR}`:\n\n" + "\n".join(f"- `{f}`" for f in missing)
+            + "\n\nUpload file tersebut ke folder `data/clean/` di GitHub, lalu reboot app."
+        )
+        st.stop()
+
     try:
         df_tx = load_local_transactions()
         df_ret = load_local_returns()
@@ -673,10 +686,18 @@ def main() -> None:
             "keramine_mining_runs", {"select": "*", "order": "created_at.desc", "limit": "15"}
         )
 
+        api_online = bool(api_health and api_health.get("status") == "ok")
+
         c_st1, c_st2, c_st3 = st.columns(3)
-        c_st1.metric("Supabase Cloud", "Online" if runs_live is not None else "Offline / fallback lokal")
-        c_st2.metric("FastAPI Engine", "Online" if api_health and api_health.get("status") == "ok" else "Belum aktif")
+        c_st1.metric("Supabase Cloud", "Online" if runs_live is not None else "Fallback lokal")
+        c_st2.metric("Mesin mining", "Aktif" if api_online else "Mode demo lokal")
         c_st3.metric("Riwayat mining run", len(runs_live) if runs_live else len(bench["mining_runs_summary"]))
+
+        if not api_online:
+            st.info(
+                "Simulasi transaksi dan reset data dijalankan dari mesin lokal (n8n + mesin mining di laptop). "
+                "Pada versi online, dashboard membaca hasil mining langsung dari Supabase."
+            )
 
         section("Simulasi transaksi masuk real-time (demo UAS)")
         col_sim1, col_sim2 = st.columns([2, 1])
@@ -691,7 +712,7 @@ def main() -> None:
                     ["n8n Webhook (:5678) -> FastAPI -> Supabase", "Langsung FastAPI (:8001/api/simulate-transactions)"],
                     horizontal=True,
                 )
-                submitted = st.form_submit_button("Kirim transaksi simulasi & mining ulang")
+                submitted = st.form_submit_button("Kirim transaksi simulasi & mining ulang", disabled=not api_online)
 
             if submitted:
                 seris = [s.strip().upper() for s in sim_bundle.split(",") if s.strip()]
@@ -717,7 +738,7 @@ def main() -> None:
         with col_sim2:
             st.markdown("**Reset data demo**")
             st.caption("Menghapus hanya baris simulasi (`source_batch != historical_xlsx`) dan mengembalikan rules acuan asli.")
-            if st.button("Reset demo data (1 klik)", width="stretch"):
+            if st.button("Reset demo data (1 klik)", width="stretch", disabled=not api_online):
                 try:
                     with httpx.Client(timeout=30.0) as client:
                         res = client.post(f"{FASTAPI_BASE}/api/reset-demo")
