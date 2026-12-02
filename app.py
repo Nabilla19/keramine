@@ -25,7 +25,16 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+def find_root() -> Path:
+    """Naik dari lokasi app.py sampai ketemu folder yang memuat data/clean."""
+    here = Path(__file__).resolve().parent
+    for p in [here, *here.parents, Path.cwd(), *Path.cwd().parents]:
+        if (p / "data" / "clean").is_dir():
+            return p
+    return here.parent
+
+
+ROOT_DIR = find_root()
 CLEAN_DIR = ROOT_DIR / "data" / "clean"
 ENV_PATH = ROOT_DIR / ".env"
 
