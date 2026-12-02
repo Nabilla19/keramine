@@ -368,7 +368,6 @@ def main() -> None:
         st.markdown("---")
         with st.expander("Tautan ekosistem"):
             st.markdown("- Laravel Portal B2B: `http://127.0.0.1:8000`")
-            st.markdown("- FastAPI Docs: `http://127.0.0.1:8001/docs`")
             st.markdown("- n8n Editor: `http://localhost:5678`")
 
     # ---------- Muat data ----------
@@ -674,7 +673,7 @@ def main() -> None:
     # TAB 5: PIPELINE LIVE
     # =========================================================================
     with tab5:
-        section("Monitor pipeline real-time (n8n + FastAPI + Supabase)")
+        section("Monitor pipeline real-time (n8n + Supabase)")
         api_health = None
         try:
             with httpx.Client(timeout=3.0) as client:
@@ -685,7 +684,6 @@ def main() -> None:
         runs_live = fetch_supabase_table(
             "keramine_mining_runs", {"select": "*", "order": "created_at.desc", "limit": "15"}
         )
-
         api_online = bool(api_health and api_health.get("status") == "ok")
 
         c_st1, c_st2, c_st3 = st.columns(3)
@@ -693,61 +691,76 @@ def main() -> None:
         c_st2.metric("Mesin mining", "Aktif" if api_online else "Mode demo lokal")
         c_st3.metric("Riwayat mining run", len(runs_live) if runs_live else len(bench["mining_runs_summary"]))
 
-        if not api_online:
-            st.info(
-                "Simulasi transaksi dan reset data dijalankan dari mesin lokal (n8n + mesin mining di laptop). "
-                "Pada versi online, dashboard membaca hasil mining langsung dari Supabase."
-            )
+        if api_online:
+            # ---------- Mode lokal: form simulasi aktif ----------
+            section("Simulasi transaksi masuk real-time (demo UAS)")
+            col_sim1, col_sim2 = st.columns([2, 1])
+            with col_sim1:
+                with st.form("sim_form"):
+                    sim_toko = st.text_input("Nama toko B2B", value="KUNCI SUKSES, TOKO")
+                    sim_pof = st.selectbox("Sales (POF)", ["DIAN", "ROBBY", "JONI", "BARI"])
+                    sim_bundle = st.text_input("Paket seri dibeli bersamaan (pisahkan koma)", value="DIEGO, GRANIT")
+                    sim_qty = st.number_input("Kuantitas per item (DUS)", min_value=5, max_value=500, value=75)
+                    sim_target = st.radio(
+                        "Jalur eksekusi pipeline",
+                        ["Lewat n8n (webhook) -> mining -> Supabase", "Langsung ke mesin mining"],
+                        horizontal=True,
+                    )
+                    submitted = st.form_submit_button("Kirim transaksi simulasi & mining ulang")
 
-        section("Simulasi transaksi masuk real-time (demo UAS)")
-        col_sim1, col_sim2 = st.columns([2, 1])
-        with col_sim1:
-            with st.form("sim_form"):
-                sim_toko = st.text_input("Nama toko B2B", value="KUNCI SUKSES, TOKO")
-                sim_pof = st.selectbox("Sales (POF)", ["DIAN", "ROBBY", "JONI", "BARI"])
-                sim_bundle = st.text_input("Paket seri dibeli bersamaan (pisahkan koma)", value="DIEGO, GRANIT")
-                sim_qty = st.number_input("Kuantitas per item (DUS)", min_value=5, max_value=500, value=75)
-                sim_target = st.radio(
-                    "Jalur eksekusi pipeline",
-                    ["n8n Webhook (:5678) -> FastAPI -> Supabase", "Langsung FastAPI (:8001/api/simulate-transactions)"],
-                    horizontal=True,
+                if submitted:
+                    seris = [s.strip().upper() for s in sim_bundle.split(",") if s.strip()]
+                    payload = {
+                        "target_toko": sim_toko,
+                        "target_pof": sim_pof,
+                        "bundle_seris": seris,
+                        "qty_per_item": int(sim_qty),
+                        "repeat_baskets": 1,
+                        "auto_remine": True,
+                    }
+                    via_n8n = sim_target.startswith("Lewat n8n")
+                    target_url = N8N_WEBHOOK_URL if via_n8n else f"{FASTAPI_BASE}/api/simulate-transactions"
+                    try:
+                        with httpx.Client(timeout=20.0) as client:
+                            r = client.post(target_url, json=payload)
+                            r.raise_for_status()
+                        st.success("Pipeline berhasil dijalankan. Rules terbaru sudah tersimpan di Supabase.")
+                        st.json(r.json())
+                        st.cache_data.clear()
+                    except Exception as exc:
+                        st.error(f"Pipeline gagal dijalankan: {exc}. Pastikan n8n dan mesin mining sudah berjalan.")
+
+            with col_sim2:
+                st.markdown("**Reset data demo**")
+                st.caption("Menghapus hanya baris simulasi (`source_batch != historical_xlsx`) dan mengembalikan rules acuan asli.")
+                if st.button("Reset demo data (1 klik)", width="stretch"):
+                    try:
+                        with httpx.Client(timeout=30.0) as client:
+                            res = client.post(f"{FASTAPI_BASE}/api/reset-demo")
+                            res.raise_for_status()
+                        st.success("Data demo berhasil di-reset ke transaksi asli.")
+                        st.json(res.json())
+                        st.cache_data.clear()
+                    except Exception as exc:
+                        st.error(f"Reset gagal: {exc}")
+        else:
+            # ---------- Mode online: tampilkan alur pipeline, bukan form yang nonaktif ----------
+            section("Alur pipeline otomatis")
+            steps = [
+                ("1. Transaksi masuk", "Data transaksi baru dikirim lewat webhook."),
+                ("2. Orkestrasi n8n", "n8n menerima data dan meneruskannya ke mesin mining."),
+                ("3. Mining ulang", "Rules asosiasi dihitung ulang secara otomatis."),
+                ("4. Simpan ke Supabase", "Rules terbaru tersimpan dan langsung tampil di dashboard."),
+            ]
+            for col, (ttl, desc) in zip(st.columns(4), steps):
+                col.markdown(
+                    f'<div class="km-card"><b>{ttl}</b><br><small>{desc}</small></div>',
+                    unsafe_allow_html=True,
                 )
-                submitted = st.form_submit_button("Kirim transaksi simulasi & mining ulang", disabled=not api_online)
-
-            if submitted:
-                seris = [s.strip().upper() for s in sim_bundle.split(",") if s.strip()]
-                payload = {
-                    "target_toko": sim_toko,
-                    "target_pof": sim_pof,
-                    "bundle_seris": seris,
-                    "qty_per_item": int(sim_qty),
-                    "repeat_baskets": 1,
-                    "auto_remine": True,
-                }
-                target_url = N8N_WEBHOOK_URL if sim_target.startswith("n8n") else f"{FASTAPI_BASE}/api/simulate-transactions"
-                try:
-                    with httpx.Client(timeout=20.0) as client:
-                        r = client.post(target_url, json=payload)
-                        r.raise_for_status()
-                    st.success(f"Pipeline berhasil dijalankan melalui `{target_url}`.")
-                    st.json(r.json())
-                    st.cache_data.clear()
-                except Exception as exc:
-                    st.error(f"Gagal memanggil `{target_url}`: {exc}. Pastikan FastAPI (dan n8n jika dipilih) sudah berjalan.")
-
-        with col_sim2:
-            st.markdown("**Reset data demo**")
-            st.caption("Menghapus hanya baris simulasi (`source_batch != historical_xlsx`) dan mengembalikan rules acuan asli.")
-            if st.button("Reset demo data (1 klik)", width="stretch", disabled=not api_online):
-                try:
-                    with httpx.Client(timeout=30.0) as client:
-                        res = client.post(f"{FASTAPI_BASE}/api/reset-demo")
-                        res.raise_for_status()
-                    st.success("Data demo berhasil di-reset ke transaksi asli.")
-                    st.json(res.json())
-                    st.cache_data.clear()
-                except Exception as exc:
-                    st.error(f"Reset gagal (pastikan FastAPI aktif): {exc}")
+            st.info(
+                "Simulasi transaksi dijalankan dari mesin lokal saat demo. "
+                "Pada versi online ini, dashboard membaca hasil mining langsung dari Supabase."
+            )
 
         if runs_live:
             section("Log eksekusi live dari Supabase (keramine_mining_runs)")
